@@ -13,16 +13,14 @@
     background: var(--bg); color: var(--fg); font: 16px/1 system-ui, sans-serif;
   }
   svg { flex: 1; min-height: 0; width: 100%; padding: 6vmin 6vmin 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  polygon {
+  polygon, path {
     fill: var(--fg); stroke: var(--fg); stroke-width: 1; stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
-    transition: transform .7s cubic-bezier(.6, 0, .2, 1), stroke .25s, stroke-width .25s;
+    vector-effect: non-scaling-stroke; transition: stroke .25s, stroke-width .25s;
   }
   .loesung polygon { stroke: var(--bg); stroke-width: 3; }
   nav { display: flex; justify-content: center; gap: 12px; padding: 16px 16px max(24px, env(safe-area-inset-bottom)); }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 16px; cursor: pointer; touch-action: manipulation; }
   button[aria-pressed=true] { text-decoration: underline; text-underline-offset: 6px; }
-  @media (prefers-reduced-motion: reduce) { polygon { transition: none; } }
 </style>
 </head>
 <body>
@@ -44,7 +42,6 @@ const TEILE = [
   return p.map(q => [q[0] - m[0], q[1] - m[1]]);
 });
 
-const zufall = n => Math.floor(Math.random() * n);
 const kanten = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
 
 // Teil in 45-Grad-Schritten drehen, wahlweise spiegeln
@@ -102,12 +99,60 @@ function erzeugen() {
   return liegt;
 }
 
+// Konvexes Vieleck an einer Linie abschneiden (behält die Seite n·v <= d)
+function abschneiden(p, n, d) {
+  const rest = [], h = v => v[0] * n[0] + v[1] * n[1] - d;
+  for (const [a, b] of kanten(p)) {
+    const ha = h(a), hb = h(b);
+    if (ha <= 0) rest.push(a);
+    if (ha * hb < 0) rest.push([0, 1].map(i => a[i] + (b[i] - a[i]) * ha / (ha - hb)));
+  }
+  return rest;
+}
+const flaeche = p => Math.abs(kanten(p).reduce((s, [a, b]) => s + a[0] * b[1] - b[0] * a[1], 0) / 2);
+const gesamt = stueck => stueck.reduce((s, p) => s + flaeche(p), 0);
+
+// Umriss in 7 falsche Stücke zerlegen, abseits der echten Kanten: So verrät die Animation nichts
+function taeuschen(form) {
+  const echte = form.flatMap(kanten), stuecke = [form];
+  while (stuecke.length < 7) {
+    stuecke.sort((a, b) => gesamt(b) - gesamt(a));
+    const gross = stuecke.shift();
+    let best = { note: -1 };
+    for (let i = 0; i < 60; i++) {
+      const w = Math.floor(Math.random() * 4) * Math.PI / 4, n = [Math.cos(w), Math.sin(w)];
+      const h = v => v[0] * n[0] + v[1] * n[1], t = gross.flat().map(h);
+      const d = Math.min(...t) + Math.random() * (Math.max(...t) - Math.min(...t));
+      const seite = (m, e) => gross.map(p => abschneiden(p, m, e)).filter(p => p.length > 2 && flaeche(p) > EPS);
+      const a = seite(n, d), b = seite([-n[0], -n[1]], -d);
+      const anteil = Math.min(gesamt(a), gesamt(b)) / gesamt(gross);
+      const abstand = Math.min(...echte.map(([p, q]) => Math.max(Math.abs(h(p) - d), Math.abs(h(q) - d))));
+      const note = Math.min(anteil, .35) * Math.min(abstand, .35);
+      if (note > best.note) best = { note, a, b };
+    }
+    stuecke.push(best.a, best.b);
+  }
+  return stuecke;
+}
+
 const bild = document.getElementById('bild'), knopf = document.getElementById('loesung');
+const svg = name => bild.appendChild(document.createElementNS('http://www.w3.org/2000/svg', name));
 const polygone = TEILE.map(p => {
-  const el = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  const el = svg('polygon');
   el.setAttribute('points', p.join(' '));
-  return bild.appendChild(el);
+  return el;
 });
+const ruhig = matchMedia('(prefers-reduced-motion: reduce)');
+const lage = (x, y, w, sx, sy = sx) => `translate(${x}px, ${y}px) rotate(${w}deg) scale(${sx}, ${sy})`;
+const streu = n => (Math.random() - .5) * n;
+let laufend = [], falsche = [], alt = null;
+
+// Animation beenden: falsche Stücke weg, die echten Teile liegen schon am Platz
+function ende() {
+  laufend.forEach(a => a.cancel());
+  falsche.forEach(el => el.remove());
+  laufend = []; falsche = [];
+}
 
 function loesung(an) {
   bild.classList.toggle('loesung', an);
@@ -115,6 +160,7 @@ function loesung(an) {
 }
 
 function neu() {
+  ende();
   loesung(false);
   const teile = erzeugen(), alle = teile.flatMap(t => t.p);
   const [x, y] = [0, 1].map(i => {
@@ -123,14 +169,44 @@ function neu() {
   });
   const s = Math.min(1.8, 9.6 / Math.max(x.max - x.min, y.max - y.min));
   const mx = (x.min + x.max) / 2, my = (y.min + y.max) / 2;
+  const vorher = alt;
+  alt = [];
   for (const t of teile) {
-    polygone[t.id].style.transform =
-      `translate(${(t.x - mx) * s}px, ${(t.y - my) * s}px) rotate(${t.r * 45}deg) scale(${t.f * s}, ${s})`;
+    const z = alt[t.id] = { x: (t.x - mx) * s, y: (t.y - my) * s, w: t.r * 45, f: t.f, s };
+    polygone[t.id].style.transform = lage(z.x, z.y, z.w, z.f * s, s);
   }
+  if (ruhig.matches) return;
+
+  // 1. Die alten Teile gleiten in die Mitte und verschwinden im Knäuel
+  polygone.forEach((el, i) => {
+    const v = vorher && vorher[i], w = v ? v.w + streu(270) : 0;
+    laufend.push(el.animate(v ? [
+      { transform: lage(v.x, v.y, v.w, v.f * v.s, v.s), easing: 'cubic-bezier(.6, 0, .4, 1)' },
+      { transform: lage(streu(1.2), streu(1.2), w, v.f * v.s * .8, v.s * .8), offset: .7, easing: 'ease-in' },
+      { transform: lage(0, 0, w, 0) },
+    ] : [{ transform: 'scale(0)' }, { transform: 'scale(0)' }], { duration: 650, fill: 'forwards' }));
+  });
+
+  // 2. Aus dem Knäuel gleiten die falschen Stücke zur neuen Form
+  const form = teile.map(t => t.p.map(v => [(v[0] - mx) * s, (v[1] - my) * s]));
+  const rein = taeuschen(form).map(stueck => {
+    const ecken = stueck.flat(), [cx, cy] = [0, 1].map(i => ecken.reduce((a, v) => a + v[i], 0) / ecken.length);
+    const el = svg('path'), w = streu(270);
+    el.setAttribute('d', stueck.map(p => 'M' + p.map(v => [v[0] - cx, v[1] - cy]).join('L') + 'Z').join(''));
+    falsche.push(el);
+    return el.animate([
+      { transform: lage(0, 0, w, 0), easing: 'ease-out' },
+      { transform: lage(streu(1.2), streu(1.2), w, .8), offset: .25, easing: 'cubic-bezier(.6, 0, .2, 1)' },
+      { transform: lage(cx, cy, 0, 1) },
+    ], { duration: 950, delay: vorher ? 380 : 0, fill: 'both' });
+  });
+  laufend.push(...rein);
+  const dieser = laufend;
+  Promise.all(rein.map(a => a.finished)).then(() => { if (laufend === dieser) ende(); }, () => {});
 }
 
 bild.onclick = document.getElementById('neu').onclick = neu;
-knopf.onclick = () => loesung(!bild.classList.contains('loesung'));
+knopf.onclick = () => { ende(); loesung(!bild.classList.contains('loesung')); };
 addEventListener('keydown', e => {
   if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); neu(); }
 });
