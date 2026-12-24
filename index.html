@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tangram</title>
+<style>
+  :root { --bg: #f4f3ef; --fg: #1b1b1b; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161616; --fg: #edebe4; } }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--fg); font: 16px/1 system-ui, sans-serif;
+  }
+  svg { flex: 1; min-height: 0; width: 100%; padding: 6vmin 6vmin 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  polygon {
+    fill: var(--fg); stroke: var(--fg); stroke-width: 1; stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    transition: transform .7s cubic-bezier(.6, 0, .2, 1), stroke .25s, stroke-width .25s;
+  }
+  .loesung polygon { stroke: var(--bg); stroke-width: 3; }
+  nav { display: flex; justify-content: center; gap: 12px; padding: 16px 16px max(24px, env(safe-area-inset-bottom)); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 16px; cursor: pointer; touch-action: manipulation; }
+  button[aria-pressed=true] { text-decoration: underline; text-underline-offset: 6px; }
+  @media (prefers-reduced-motion: reduce) { polygon { transition: none; } }
+</style>
+</head>
+<body>
+<svg id="bild" viewBox="-5 -5 10 10" role="img" aria-label="Zufällige Tangram-Form"></svg>
+<nav>
+  <button id="neu">Neu</button>
+  <button id="loesung" aria-pressed="false">Lösung</button>
+</nav>
+<script>
+// Die 7 Tangram-Teile (Quadratseite = 1), jeweils um ihren Mittelpunkt
+const W = Math.SQRT2, EPS = 1e-6;
+const dreieck = s => [[0, 0], [s, 0], [0, s]];
+const TEILE = [
+  dreieck(2), dreieck(2), dreieck(W), dreieck(1), dreieck(1),
+  [[0, 0], [1, 0], [1, 1], [0, 1]],
+  [[0, 0], [1, 0], [2, 1], [1, 1]],
+].map(p => {
+  const m = [0, 1].map(i => p.reduce((s, q) => s + q[i], 0) / p.length);
+  return p.map(q => [q[0] - m[0], q[1] - m[1]]);
+});
+
+const zufall = n => Math.floor(Math.random() * n);
+const kanten = p => p.map((a, i) => [a, p[(i + 1) % p.length]]);
+
+// Teil in 45-Grad-Schritten drehen, wahlweise spiegeln
+function drehen(p, r, f) {
+  const c = Math.cos(r * Math.PI / 4), s = Math.sin(r * Math.PI / 4);
+  return p.map(([x, y]) => [f * x * c - y * s, f * x * s + y * c]);
+}
+
+// Überlappen sich zwei Teile? (Trennachsen-Test, Berühren ist erlaubt)
+function ueberlappt(a, b) {
+  for (const [p, q] of [...kanten(a), ...kanten(b)]) {
+    const nx = q[1] - p[1], ny = p[0] - q[0];
+    const pa = a.map(v => v[0] * nx + v[1] * ny), pb = b.map(v => v[0] * nx + v[1] * ny);
+    if (Math.max(...pa) <= Math.min(...pb) + EPS || Math.max(...pb) <= Math.min(...pa) + EPS) return false;
+  }
+  return true;
+}
+
+// Länge der gemeinsamen Kante zweier Teile
+function kontakt(a, b) {
+  let summe = 0;
+  for (const [p, q] of kanten(a)) {
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]), ux = (q[0] - p[0]) / l, uy = (q[1] - p[1]) / l;
+    for (const [r, s] of kanten(b)) {
+      const ab = v => Math.abs((v[0] - p[0]) * uy - (v[1] - p[1]) * ux);
+      if (ab(r) > EPS || ab(s) > EPS) continue;
+      const t = [r, s].map(v => (v[0] - p[0]) * ux + (v[1] - p[1]) * uy);
+      summe += Math.max(0, Math.min(l, Math.max(...t)) - Math.max(0, Math.min(...t)));
+    }
+  }
+  return summe;
+}
+
+// Teile nacheinander Ecke an Ecke anlegen
+function erzeugen() {
+  const folge = TEILE.map((_, i) => i).sort(() => Math.random() - .5);
+  const dichte = 1 + Math.random() * 3; // niedrig = verzweigt, hoch = kompakt
+  const liegt = [];
+  for (const id of folge) {
+    const moeglich = [];
+    for (let r = 0; r < 8; r++) for (const f of id === 6 ? [1, -1] : [1]) {
+      const form = drehen(TEILE[id], r, f);
+      if (!liegt.length) { moeglich.push({ id, r, f, x: 0, y: 0, p: form, g: 1 }); continue; }
+      for (const ziel of liegt.flatMap(t => t.p)) for (const ecke of form) {
+        const x = ziel[0] - ecke[0], y = ziel[1] - ecke[1];
+        const p = form.map(v => [v[0] + x, v[1] + y]);
+        if (liegt.some(t => ueberlappt(t.p, p))) continue;
+        const k = liegt.reduce((s, t) => s + kontakt(t.p, p), 0);
+        if (k > .9) moeglich.push({ id, r, f, x, y, p, g: Math.exp(dichte * k) });
+      }
+    }
+    let los = Math.random() * moeglich.reduce((s, m) => s + m.g, 0);
+    liegt.push(moeglich.find(m => (los -= m.g) <= 0) || moeglich[moeglich.length - 1]);
+  }
+  return liegt;
+}
+
+const bild = document.getElementById('bild'), knopf = document.getElementById('loesung');
+const polygone = TEILE.map(p => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  el.setAttribute('points', p.join(' '));
+  return bild.appendChild(el);
+});
+
+function loesung(an) {
+  bild.classList.toggle('loesung', an);
+  knopf.setAttribute('aria-pressed', an);
+}
+
+function neu() {
+  loesung(false);
+  const teile = erzeugen(), alle = teile.flatMap(t => t.p);
+  const [x, y] = [0, 1].map(i => {
+    const w = alle.map(v => v[i]);
+    return { min: Math.min(...w), max: Math.max(...w) };
+  });
+  const s = Math.min(1.8, 9.6 / Math.max(x.max - x.min, y.max - y.min));
+  const mx = (x.min + x.max) / 2, my = (y.min + y.max) / 2;
+  for (const t of teile) {
+    polygone[t.id].style.transform =
+      `translate(${(t.x - mx) * s}px, ${(t.y - my) * s}px) rotate(${t.r * 45}deg) scale(${t.f * s}, ${s})`;
+  }
+}
+
+bild.onclick = document.getElementById('neu').onclick = neu;
+knopf.onclick = () => loesung(!bild.classList.contains('loesung'));
+addEventListener('keydown', e => {
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); neu(); }
+});
+neu();
+</script>
+</body>
+</html>
