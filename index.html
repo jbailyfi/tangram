@@ -116,6 +116,7 @@ const flaeche = p => Math.abs(kanten(p).reduce((s, [a, b]) => s + a[0] * b[1] - 
 
 // Papier: ein Netz aus zufälligen Knicken, unabhängig von den Teilen (verrät also nichts).
 // Jeder Punkt hat einen Platz im glatten Blatt (u, v von -1 bis 1) und einen in der Papierkugel.
+// Die Kugel ist für alle Formen dieselbe, nur die Knicke dazwischen werden neu gewürfelt.
 const N = 9, RADIUS = 1.75;
 const mischen = (a, b, t) => a + (b - a) * t;
 const sanft = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
@@ -127,9 +128,9 @@ function knicknetz() {
     const rand = k => k === 0 || k === N;
     const u = 2 * (i + (rand(i) ? 0 : streu(.5))) / N - 1, v = 2 * (j + (rand(j) ? 0 : streu(.5))) / N - 1;
     const weit = Math.min(1, Math.hypot(u, v)), winkel = Math.atan2(v, u) + streu(.5);
-    const bogen = weit * 2.7, r = RADIUS * (1 + streu(.45)); // der Rand wickelt sich nach hinten
+    const bogen = weit * 2.7, r = RADIUS * (1 + streu(.25)); // der Rand wickelt sich nach hinten
     punkte.push({
-      u, v, knick: streu(1.5), dx: streu(.7), dy: streu(.7), spaet: Math.random() * .25,
+      u, v,
       kugel: [r * Math.sin(bogen) * Math.cos(winkel), r * Math.sin(bogen) * Math.sin(winkel), r * Math.cos(bogen)],
     });
   }
@@ -137,11 +138,16 @@ function knicknetz() {
     const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1;
     dreiecke.push(...(Math.random() < .5 ? [[a, b, d], [a, d, c]] : [[a, b, c], [b, d, c]]));
   }
-  return { punkte, dreiecke, drehung: streu(3) };
+  return { punkte, dreiecke, drehung: 1.2 };
+}
+const netz = knicknetz();
+
+function neuKnicken() {
+  for (const p of netz.punkte) Object.assign(p, { knick: streu(1.5), dx: streu(.7), dy: streu(.7), spaet: Math.random() * .25 });
 }
 
 // Umriss auf das Knicknetz legen: pro Dreieck die sichtbaren Stücke als Anteile seiner drei Ecken
-function auflegen(netz, blatt) {
+function auflegen(blatt) {
   const flach = netz.punkte.map(p => [p.u * blatt.hx, p.v * blatt.hy]);
   return netz.dreiecke.map(ecken => {
     const [a, b, c] = ecken.map(i => flach[i]);
@@ -158,8 +164,22 @@ function auflegen(netz, blatt) {
   }).filter(d => d.stuecke.length);
 }
 
+const GANZ = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]];
+
+// Punkt auf dem Papier, der der Mitte am nächsten liegt: Dort beginnt die Kugel zu wachsen
+function ankern(blatt) {
+  let best = { weit: Infinity };
+  for (const { ecken, stuecke } of blatt.netz) for (const s of stuecke) {
+    const g = [0, 1, 2].map(i => s.reduce((summe, q) => summe + q[i], 0) / s.length);
+    const ort = a => g.reduce((summe, q, j) => summe + q * netz.punkte[ecken[j]][a], 0);
+    const weit = Math.hypot(ort('u') * blatt.hx, ort('v') * blatt.hy);
+    if (weit < best.weit) best = { weit, ecken, g };
+  }
+  return best;
+}
+
 // Blatt zeichnen: k = 0 ist glatt, k = 1 ist die Papierkugel
-function zeichnen(blatt, netz, k, druck) {
+function zeichnen(blatt, k, druck) {
   const breit = Math.round(innerWidth * devicePixelRatio), hoch = Math.round(innerHeight * devicePixelRatio);
   if (papier.width !== breit || papier.height !== hoch) { papier.width = breit; papier.height = hoch; }
   const m = bild.getScreenCTM(), z = devicePixelRatio;
@@ -176,9 +196,21 @@ function zeichnen(blatt, netz, k, druck) {
     const y = mischen(p.v * blatt.hy, p.kugel[1] * druck, t) + p.dy * welle;
     return [x * c - y * s, x * s + y * c, p.kugel[2] * t + p.knick * welle];
   });
-  const tiefe = d => d.ecken.reduce((s, i) => s + ort[i][2], 0);
-  for (const { ecken, stuecke } of [...blatt.netz].sort((a, b) => tiefe(a) - tiefe(b))) {
-    const [a, b, c] = ecken.map(i => ort[i]);
+  const flaechen = k >= 1 ? [] : blatt.netz.map(d => ({ e: d.ecken.map(i => ort[i]), stuecke: d.stuecke }));
+
+  // Im Inneren wächst die vollständige Kugel mit. Bei k = 1 ist nur noch sie zu sehen: gleich für jede Form
+  const kern = sanft((k - .4) / .6);
+  if (kern > 0) {
+    const w = netz.drehung * sanft(k), c = Math.cos(w), s = Math.sin(w);
+    const { ecken, g } = blatt.anker, mitte = [0, 1, 2].map(i => g.reduce((summe, q, j) => summe + q * ort[ecken[j]][i], 0) * (1 - kern));
+    const kugel = netz.punkte.map(({ kugel: [x, y, z] }) => [
+      mitte[0] + (x * c - y * s) * druck * kern, mitte[1] + (x * s + y * c) * druck * kern, mitte[2] + z * kern,
+    ]);
+    for (const d of netz.dreiecke) flaechen.push({ e: d.map(i => kugel[i]), stuecke: GANZ });
+  }
+
+  const tiefe = ({ e }) => e[0][2] + e[1][2] + e[2][2];
+  for (const { e: [a, b, c], stuecke } of flaechen.sort((a, b) => tiefe(a) - tiefe(b))) {
     const p = [0, 1, 2].map(i => b[i] - a[i]), q = [0, 1, 2].map(i => c[i] - a[i]);
     let n = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
     const l = (Math.hypot(...n) || 1) * (n[2] < 0 ? -1 : 1);
@@ -220,11 +252,11 @@ function ende() {
 }
 
 // Ein Bild der Animation; gibt false zurück, wenn sie fertig ist
-function zeigen({ netz, alt, neu }, t) {
+function zeigen({ alt, neu }, t) {
   if (t >= ZU + HALTEN + AUF) return false;
   const druck = 1 - .14 * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - ZU) / HALTEN)));
-  if (t < ZU + HALTEN / 2) zeichnen(alt, netz, Math.min(1, t / ZU) ** 1.3, druck);
-  else zeichnen(neu, netz, (1 - Math.max(0, t - ZU - HALTEN) / AUF) ** 1.6, druck);
+  if (t < ZU + HALTEN / 2) zeichnen(alt, Math.min(1, t / ZU) ** 1.3, druck);
+  else zeichnen(neu, (1 - Math.max(0, t - ZU - HALTEN) / AUF) ** 1.6, druck);
   return true;
 }
 
@@ -254,9 +286,10 @@ function neu() {
     hx: (x.max - x.min) / 2 * s, hy: (y.max - y.min) / 2 * s,
   };
   if (ruhig.matches) return;
-  const netz = knicknetz(), diese = szene = { netz, neu: blatt };
-  blatt.netz = auflegen(netz, blatt);
-  if (vorher) { vorher.netz = auflegen(netz, vorher); diese.alt = vorher; }
+  const diese = szene = { alt: vorher, neu: blatt };
+  blatt.netz = auflegen(blatt);
+  blatt.anker = ankern(blatt);
+  neuKnicken();
   bild.classList.add('knuellen');
   let start;
   const takt = jetzt => {
