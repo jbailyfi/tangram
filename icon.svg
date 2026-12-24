@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<style>rect{fill:#f4f3ef}path{fill:#1b1b1b;stroke:#f4f3ef;stroke-width:6}@media(prefers-color-scheme:dark){rect{fill:#161616}path{fill:#edebe4;stroke:#161616}}</style>
+<rect width="512" height="512"/><path d="M173.92 159.83L222.0 207.92L173.92 256.0L125.83 207.92ZM125.83 207.92L173.92 159.83L125.83 111.75ZM222.0 207.92L173.92 159.83L222.0 111.75ZM125.83 207.92L222.0 304.08L125.83 400.25ZM222.0 304.08L318.17 400.25L125.83 400.25ZM222.0 304.08L318.17 304.08L318.17 400.25ZM318.17 400.25L386.17 332.25L386.17 264.25L318.17 332.25Z"/>
+</svg>
